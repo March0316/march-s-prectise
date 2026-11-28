@@ -7,6 +7,7 @@ import {
   StarOutlined,
   TrophyOutlined,
   DashboardOutlined,
+  SettingOutlined,
   PlusOutlined,
 } from '@ant-design/icons'
 import { useLiveQuery } from 'dexie-react-hooks'
@@ -17,6 +18,7 @@ import Courses from '@/pages/Courses'
 import Quality from '@/pages/Quality'
 import Innovation from '@/pages/Innovation'
 import Overview from '@/pages/Overview'
+import Rules from '@/pages/Rules'
 
 const { Header, Sider, Content } = Layout
 const { Text } = Typography
@@ -45,6 +47,7 @@ const navItems = [
   { key: '/quality', icon: <StarOutlined />, label: '基本素质' },
   { key: '/innovation', icon: <TrophyOutlined />, label: '创新实践' },
   { key: '/overview', icon: <DashboardOutlined />, label: '结果总览' },
+  { key: '/rules', icon: <SettingOutlined />, label: '规则配置' },
 ]
 
 function AppLayout() {
@@ -159,7 +162,7 @@ function AppLayout() {
             </Space>
           </Header>
           <Content style={{ background: '#f5f5f5' }}>
-            {years.length === 0 && location.pathname !== '/years' ? (
+            {years.length === 0 && !['/years', '/rules'].includes(location.pathname) ? (
               <div style={{ padding: 80 }}>
                 <Empty description="还没有学年，请先在「学年管理」中创建一个">
                   <NavLink to="/years">
@@ -176,6 +179,7 @@ function AppLayout() {
                 <Route path="/quality" element={<Quality />} />
                 <Route path="/innovation" element={<Innovation />} />
                 <Route path="/overview" element={<Overview />} />
+                <Route path="/rules" element={<Rules />} />
                 <Route path="*" element={<Navigate to="/years" replace />} />
               </Routes>
             )}

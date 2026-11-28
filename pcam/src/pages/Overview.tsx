@@ -6,10 +6,11 @@ import { Radar, RadarChart, PolarGrid, PolarAngleAxis, ResponsiveContainer } fro
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useYear } from '@/App'
 import {
-  courseRepo, qualityRepo, innovationRepo, resultRepo,
+  courseRepo, qualityRepo, innovationRepo, resultRepo, rulesRepo,
 } from '@/db/repository'
 import { calculateTotal, calculateAcademic, calculateQuality } from '@/engine/calculator'
 import { INNOVATION_LABELS } from '@/config/rules'
+import { exportReport } from '@/utils/excel'
 import type { CalculationResult, InnovationCategory } from '@/types'
 
 const { Text } = Typography
@@ -37,7 +38,8 @@ export default function Overview() {
 
   const handleCalculate = async () => {
     if (!currentYearId) return
-    const r = calculateTotal({ yearId: currentYearId, courses, quality, innovations })
+    const rules = await rulesRepo.current()
+    const r = calculateTotal({ yearId: currentYearId, courses, quality, innovations, rules })
     await resultRepo.save(r)
     setResult(r)
     message.success('计算完成，已保存快照')
@@ -46,6 +48,21 @@ export default function Overview() {
   const display = result ?? history[0]
   const academic = calculateAcademic(courses)
   const qualityDetail = calculateQuality(quality)
+
+  const handleExport = () => {
+    if (!display) {
+      message.warning('请先计算一次综测成绩')
+      return
+    }
+    exportReport({
+      yearLabel: currentYear?.label ?? '未知学年',
+      result: display,
+      courses,
+      quality,
+      innovations,
+    })
+    message.success('综测表已导出')
+  }
 
   const radarData = display
     ? (Object.keys(display.innovationBreakdown) as InnovationCategory[]).map((cat) => ({
@@ -59,9 +76,12 @@ export default function Overview() {
     <div className="page">
       <div className="page-header">
         <h1 className="page-title">结果总览 · {currentYear?.label ?? ''}</h1>
-        <Button type="primary" onClick={handleCalculate}>
-          重新计算
-        </Button>
+        <Space>
+          <Button onClick={handleExport}>导出综测表</Button>
+          <Button type="primary" onClick={handleCalculate}>
+            重新计算
+          </Button>
+        </Space>
       </div>
 
       {!display && (

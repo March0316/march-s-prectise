@@ -8,6 +8,7 @@ import {
   calculateTotal,
 } from './calculator'
 import type { Course, QualityScore, InnovationItem } from '@/types'
+import { DEFAULT_RULES, type RulesConfig } from '@/config/rules'
 
 const course = (over: Partial<Course> = {}): Course => ({
   id: Math.random().toString(36).slice(2),
@@ -214,6 +215,50 @@ describe('综测总分', () => {
     expect(r.baseScore).toBe(84.28)
     expect(r.innovationConverted).toBe(4)
     expect(r.totalScore).toBe(88.28)
+  })
+})
+
+describe('自定义规则', () => {
+  it('自定义绩点表生效', () => {
+    const rules: RulesConfig = JSON.parse(JSON.stringify(DEFAULT_RULES))
+    rules.gpaMap = [{ min: 90, max: 100, gpa: 4.0 }]
+    expect(scoreToGPA(95, rules)).toBe(4.0)
+    expect(scoreToGPA(80, rules)).toBe(0) // 新表里没有 80 分档位
+  })
+
+  it('自定义权重生效', () => {
+    const rules: RulesConfig = JSON.parse(JSON.stringify(DEFAULT_RULES))
+    rules.weights = { quality: 0.5, academic: 0.5, innovation: 0.1 }
+    const r = calculateTotal({
+      yearId: 'y1',
+      courses: [course({ credits: 3, score: 80 })],
+      quality: {
+        id: 'q1', yearId: 'y1', selfReview: 10, peerReview: 40, counselorReview: 30, adjustments: [],
+      },
+      innovations: [],
+      rules,
+    })
+    // 基础 = 80*0.5 + 80*0.5 = 80
+    expect(r.baseScore).toBe(80)
+  })
+
+  it('自定义创新上限生效', () => {
+    const rules: RulesConfig = JSON.parse(JSON.stringify(DEFAULT_RULES))
+    rules.innovationCaps = { professional: 5, academic: 5, entrepreneur: 5, artsSports: 5, socialWork: 5 }
+    const result = calculateInnovation([
+      item({ category: 'professional', score: 20 }),
+    ], rules)
+    expect(result.breakdown.professional).toBe(5)
+  })
+
+  it('自定义加分上限生效', () => {
+    const rules: RulesConfig = JSON.parse(JSON.stringify(DEFAULT_RULES))
+    rules.qualityParts.bonusCap = 5
+    const q: QualityScore = {
+      id: 'q1', yearId: 'y1', selfReview: 10, peerReview: 40, counselorReview: 30,
+      adjustments: [{ id: '1', type: 'bonus', reason: 'A', score: 15 }],
+    }
+    expect(calculateQuality(q, rules).bonus).toBe(5)
   })
 })
 

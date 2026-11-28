@@ -12,6 +12,7 @@ import type {
   InnovationItem,
   CalculationResult,
 } from '@/types'
+import { DEFAULT_RULES, type RulesConfig } from '@/config/rules'
 
 export const yearRepo = {
   async all(): Promise<AcademicYear[]> {
@@ -84,16 +85,36 @@ export const resultRepo = {
   },
 }
 
+export const rulesRepo = {
+  /** 获取当前规则，没有则写入默认规则 */
+  async current(): Promise<RulesConfig> {
+    const row = await db.rules.toArray()
+    if (row.length > 0) {
+      const { id: _id, ...rules } = row[0]
+      return rules as RulesConfig
+    }
+    await db.rules.put({ id: 'default', ...DEFAULT_RULES, updatedAt: Date.now() })
+    return DEFAULT_RULES
+  },
+  async save(rules: RulesConfig): Promise<void> {
+    await db.rules.put({ id: 'default', ...rules, updatedAt: Date.now() })
+  },
+  async reset(): Promise<void> {
+    await db.rules.clear()
+  },
+}
+
 /** 导出整库 JSON（数据备份） */
 export async function exportAll(): Promise<string> {
   const data = {
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     years: await db.years.toArray(),
     courses: await db.courses.toArray(),
     quality: await db.quality.toArray(),
     innovations: await db.innovations.toArray(),
     results: await db.results.toArray(),
+    rules: await db.rules.toArray(),
   }
   return JSON.stringify(data, null, 2)
 }
@@ -101,15 +122,16 @@ export async function exportAll(): Promise<string> {
 /** 从 JSON 恢复整库 */
 export async function importAll(json: string): Promise<void> {
   const data = JSON.parse(json)
-  await db.transaction('rw', db.years, db.courses, db.quality, db.innovations, db.results, async () => {
+  await db.transaction('rw', [db.years, db.courses, db.quality, db.innovations, db.results, db.rules], async () => {
     await Promise.all([
       db.years.clear(), db.courses.clear(), db.quality.clear(),
-      db.innovations.clear(), db.results.clear(),
+      db.innovations.clear(), db.results.clear(), db.rules.clear(),
     ])
     await db.years.bulkAdd(data.years ?? [])
     await db.courses.bulkAdd(data.courses ?? [])
     await db.quality.bulkAdd(data.quality ?? [])
     await db.innovations.bulkAdd(data.innovations ?? [])
     await db.results.bulkAdd(data.results ?? [])
+    if (data.rules?.length) await db.rules.bulkAdd(data.rules)
   })
 }

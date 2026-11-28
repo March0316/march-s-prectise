@@ -6,6 +6,11 @@ import type {
   InnovationItem,
   CalculationResult,
 } from '@/types'
+import type { RulesConfig } from '@/config/rules'
+
+interface RulesRecord extends RulesConfig {
+  id: string
+}
 
 /** PCAM 本地数据库（IndexedDB） */
 class PCAMDatabase extends Dexie {
@@ -14,6 +19,7 @@ class PCAMDatabase extends Dexie {
   quality!: EntityTable<QualityScore, 'id'>
   innovations!: EntityTable<InnovationItem, 'id'>
   results!: EntityTable<CalculationResult, 'id'>
+  rules!: EntityTable<RulesRecord, 'id'>
 
   constructor() {
     super('PCAM')
@@ -23,6 +29,9 @@ class PCAMDatabase extends Dexie {
       quality: 'id, yearId',
       innovations: 'id, yearId, category, subType',
       results: 'id, yearId, calculatedAt',
+    })
+    this.version(2).stores({
+      rules: 'id',
     })
   }
 }

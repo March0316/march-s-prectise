@@ -1,21 +1,28 @@
 import { useEffect, useState } from 'react'
 import {
-  Card, Table, Button, Input, InputNumber, Select, Space, Typography, message, Popconfirm, Alert, Tag,
+  Card, Table, Button, Input, InputNumber, Select, Space, Typography, message,
+  Popconfirm, Alert, Tag, Modal, Upload, Tabs, Divider,
 } from 'antd'
 import type { ColumnsType } from 'antd/es/table'
-import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
+import { PlusOutlined, DeleteOutlined, UploadOutlined, DownloadOutlined, CloudSyncOutlined } from '@ant-design/icons'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useYear } from '@/App'
-import { courseRepo, uid } from '@/db/repository'
+import { courseRepo, uid, rulesRepo } from '@/db/repository'
 import { scoreToGPA } from '@/engine/calculator'
 import { calculateAcademic } from '@/engine/calculator'
+import { downloadCourseTemplate, parseCourses } from '@/utils/excel'
+import { parseLazyCampusGrades } from '@/utils/lazycampus'
 import type { Course, CourseNature } from '@/types'
+import { DEFAULT_RULES } from '@/config/rules'
 
 const { Text } = Typography
 
 export default function Courses() {
   const { currentYearId } = useYear()
   const [draft, setDraft] = useState<Course[]>([])
+  const [importOpen, setImportOpen] = useState(false)
+  const [preview, setPreview] = useState<Course[]>([])
+  const [rules, setRules] = useState(DEFAULT_RULES)
   const data = useLiveQuery(
     () => (currentYearId ? courseRepo.byYear(currentYearId) : Promise.resolve([])),
     [currentYearId],
@@ -23,8 +30,9 @@ export default function Courses() {
   )
 
   useEffect(() => setDraft(data), [data])
+  useEffect(() => { rulesRepo.current().then(setRules) }, [])
 
-  const academic = calculateAcademic(draft)
+  const academic = calculateAcademic(draft, rules)
 
   const update = (id: string, patch: Partial<Course>) => {
     setDraft((prev) => prev.map((c) => (c.id === id ? { ...c, ...patch } : c)))
@@ -49,6 +57,50 @@ export default function Courses() {
   const handleRemove = (id: string) => {
     setDraft((prev) => prev.filter((c) => c.id !== id))
     courseRepo.remove(id)
+  }
+
+  // Excel 导入：预览
+  const handleExcelFile = async (file: File) => {
+    if (!currentYearId) return false
+    try {
+      const parsed = await parseCourses(file, currentYearId)
+      if (parsed.length === 0) {
+        message.warning('未读取到有效课程，请检查模板格式')
+        return false
+      }
+      setPreview(parsed)
+      message.success(`读取到 ${parsed.length} 门课程，请确认后导入`)
+    } catch {
+      message.error('Excel 解析失败，请检查文件')
+    }
+    return false // 阻止 Upload 自动上传
+  }
+
+  // 校园 API JSON 导入：预览
+  const handleApiFile = async (file: File) => {
+    if (!currentYearId) return false
+    try {
+      const parsed = await parseLazyCampusGrades(await file.text(), currentYearId)
+      if (parsed.length === 0) {
+        message.warning('未读取到有效成绩，请检查 JSON 文件')
+        return false
+      }
+      setPreview(parsed)
+      message.success(`读取到 ${parsed.length} 门成绩，请确认后导入`)
+    } catch (err) {
+      message.error(err instanceof Error ? err.message : 'JSON 解析失败')
+    }
+    return false
+  }
+
+  const confirmImport = async () => {
+    // 追加到现有课程（不覆盖），重名课程保留用户确认
+    const merged = [...draft, ...preview]
+    setDraft(merged)
+    await courseRepo.saveAll(preview)
+    setPreview([])
+    setImportOpen(false)
+    message.success(`已导入 ${merged.length - draft.length} 门课程`)
   }
 
   const columns: ColumnsType<Course> = [
@@ -132,7 +184,7 @@ export default function Courses() {
       width: 90,
       render: (_: unknown, record) => {
         if (record.score !== null) {
-          return <Tag color="blue">{scoreToGPA(record.score).toFixed(1)}</Tag>
+          return <Tag color="blue">{scoreToGPA(record.score, rules).toFixed(1)}</Tag>
         }
         return <Text type="secondary">—</Text>
       },
@@ -196,6 +248,9 @@ export default function Courses() {
           <Button icon={<PlusOutlined />} onClick={handleAdd}>
             添加课程
           </Button>
+          <Button icon={<UploadOutlined />} onClick={() => setImportOpen(true)}>
+            导入
+          </Button>
           <Button type="primary" onClick={handleSave}>
             保存
           </Button>
@@ -239,6 +294,110 @@ export default function Courses() {
           )}
         />
       </Card>
+
+      <Modal
+        title="导入课程成绩"
+        open={importOpen}
+        onCancel={() => { setImportOpen(false); setPreview([]) }}
+        footer={null}
+        width={760}
+      >
+        <Tabs
+          items={[
+            {
+              key: 'excel',
+              label: 'Excel 导入',
+              children: (
+                <div>
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="先下载模板，按格式填写后上传"
+                    style={{ marginBottom: 12 }}
+                  />
+                  <Button
+                    icon={<DownloadOutlined />}
+                    onClick={downloadCourseTemplate}
+                    style={{ marginBottom: 16 }}
+                  >
+                    下载导入模板
+                  </Button>
+                  <Upload
+                    accept=".xlsx,.xls"
+                    beforeUpload={handleExcelFile}
+                    showUploadList={false}
+                  >
+                    <Button icon={<UploadOutlined />}>选择 Excel 文件</Button>
+                  </Upload>
+                </div>
+              ),
+            },
+            {
+              key: 'api',
+              label: '校园 API 同步',
+              children: (
+                <div>
+                  <Alert
+                    type="info"
+                    showIcon
+                    message="使用 Lazy Campus 开放平台拉取的成绩"
+                    description={
+                      <div>
+                        ① 在本地终端设置环境变量 LAZYCAMPUS_API_KEY（不会写入代码或仓库）<br />
+                        ② 运行 <code>npm run sync:grades</code> 生成 JSON 文件<br />
+                        ③ 在此上传生成的 JSON 文件<br />
+                        详细说明见 <code>pcam/docs/校园API使用说明.md</code>
+                      </div>
+                    }
+                    style={{ marginBottom: 16 }}
+                  />
+                  <Upload
+                    accept=".json"
+                    beforeUpload={handleApiFile}
+                    showUploadList={false}
+                  >
+                    <Button icon={<CloudSyncOutlined />}>选择成绩 JSON 文件</Button>
+                  </Upload>
+                </div>
+              ),
+            },
+          ]}
+        />
+
+        {preview.length > 0 && (
+          <div style={{ marginTop: 20 }}>
+            <Divider />
+            <div style={{ marginBottom: 12 }}>
+              <Text strong>预览（共 {preview.length} 门，确认后追加到现有课程）</Text>
+            </div>
+            <Table
+              rowKey="id"
+              size="small"
+              dataSource={preview}
+              pagination={false}
+              scroll={{ y: 260 }}
+              columns={[
+                { title: '课程', dataIndex: 'name' },
+                { title: '学分', dataIndex: 'credits', width: 60 },
+                {
+                  title: '成绩',
+                  width: 70,
+                  render: (_, r) => r.score ?? r.gradePoint ?? '—',
+                },
+                { title: '性质', dataIndex: 'nature', width: 60 },
+              ]}
+            />
+            <div style={{ marginTop: 16, textAlign: 'right' }}>
+              <Space>
+                <Button onClick={() => setPreview([])}>清空</Button>
+                <Button type="primary" onClick={confirmImport}>
+                  确认导入
+                </Button>
+              </Space>
+            </div>
+          </div>
+        )}
+      </Modal>
     </div>
   )
 }

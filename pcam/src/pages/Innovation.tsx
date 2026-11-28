@@ -7,9 +7,10 @@ import type { ColumnsType } from 'antd/es/table'
 import { PlusOutlined, DeleteOutlined } from '@ant-design/icons'
 import { useLiveQuery } from 'dexie-react-hooks'
 import { useYear } from '@/App'
-import { innovationRepo, uid } from '@/db/repository'
+import { innovationRepo, uid, rulesRepo } from '@/db/repository'
 import { calculateInnovation } from '@/engine/calculator'
-import { INNOVATION_CAPS, INNOVATION_LABELS, AWARD_PRESETS } from '@/config/rules'
+import { INNOVATION_CAPS, INNOVATION_LABELS, DEFAULT_RULES } from '@/config/rules'
+import type { RulesConfig } from '@/config/rules'
 import type { InnovationItem, InnovationCategory } from '@/types'
 
 const { Text } = Typography
@@ -30,6 +31,7 @@ const SUB_TYPES: Record<InnovationCategory, string[]> = {
 export default function Innovation() {
   const { currentYearId } = useYear()
   const [draft, setDraft] = useState<InnovationItem[]>([])
+  const [rules, setRules] = useState<RulesConfig>(DEFAULT_RULES)
   const data = useLiveQuery(
     () => (currentYearId ? innovationRepo.byYear(currentYearId) : Promise.resolve([])),
     [currentYearId],
@@ -37,8 +39,9 @@ export default function Innovation() {
   )
 
   useEffect(() => setDraft(data), [data])
+  useEffect(() => { rulesRepo.current().then(setRules) }, [])
 
-  const result = calculateInnovation(draft)
+  const result = calculateInnovation(draft, rules)
 
   const update = (id: string, patch: Partial<InnovationItem>) => {
     setDraft((prev) => prev.map((i) => (i.id === id ? { ...i, ...patch } : i)))
@@ -57,7 +60,7 @@ export default function Innovation() {
 
   const handleSave = async () => {
     // 检查各类是否超限
-    for (const [cat, cap] of Object.entries(INNOVATION_CAPS)) {
+    for (const [cat, cap] of Object.entries(rules.innovationCaps)) {
       if (result.breakdown[cat as InnovationCategory] > cap) {
         message.error(`${INNOVATION_LABELS[cat as InnovationCategory]} 累计超过 ${cap} 分，请调整`)
         return
@@ -74,13 +77,14 @@ export default function Innovation() {
 
   // 根据类别和子类给出档位预设
   const getPresets = (category: InnovationCategory, subType: string): Record<string, number> => {
-    if (category === 'professional' && subType === '职业比赛') return AWARD_PRESETS.professionalCompetition
-    if (category === 'academic' && subType === '学术论文') return AWARD_PRESETS.paper
-    if (category === 'entrepreneur' && subType === '创新创业项目') return AWARD_PRESETS.innovationProject
-    if (category === 'entrepreneur' && subType === '创新成果') return AWARD_PRESETS.innovationResult
-    if (category === 'entrepreneur' && subType === '创业实体') return AWARD_PRESETS.startup
-    if (category === 'socialWork' && subType === '学生工作任职') return AWARD_PRESETS.studentWork
-    if (category === 'artsSports') return AWARD_PRESETS.artsSports
+    const p = rules.awardPresets
+    if (category === 'professional' && subType === '职业比赛') return p.professionalCompetition ?? {}
+    if (category === 'academic' && subType === '学术论文') return p.paper ?? {}
+    if (category === 'entrepreneur' && subType === '创新创业项目') return p.innovationProject ?? {}
+    if (category === 'entrepreneur' && subType === '创新成果') return p.innovationResult ?? {}
+    if (category === 'entrepreneur' && subType === '创业实体') return p.startup ?? {}
+    if (category === 'socialWork' && subType === '学生工作任职') return p.studentWork ?? {}
+    if (category === 'artsSports') return p.artsSports ?? {}
     return {}
   }
 
@@ -210,7 +214,7 @@ export default function Innovation() {
       <Row gutter={[12, 12]} style={{ marginBottom: 16 }}>
         {(Object.keys(INNOVATION_CAPS) as InnovationCategory[]).map((cat) => {
           const value = result.breakdown[cat]
-          const cap = INNOVATION_CAPS[cat]
+          const cap = rules.innovationCaps[cat]
           const pct = Math.round((value / cap) * 100)
           return (
             <Col span={8} key={cat}>
